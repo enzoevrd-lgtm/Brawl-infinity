@@ -1,0 +1,88 @@
+# MANGA AI STUDIO — environnement de développement (source montée en direct).
+# Le code n'est jamais copié dans une image : chaque service tourne depuis le
+# dépôt monté, avec un serveur de développement à rechargement automatique.
+name: app
+
+services:
+  # Installation unique des dépendances dans un volume partagé (évite deux
+  # installateurs concurrents sur le même dossier).
+  deps:
+    image: node:22
+    working_dir: /workspace
+    environment:
+      - CI=true
+      - npm_config_fund=false
+      - npm_config_audit=false
+    volumes:
+      - ${BASE44_PROJECT_ROOT}:/workspace
+      - node_modules:/workspace/node_modules
+    command: ['sh', '-ec', 'npm install --no-audit --no-fund --prefer-offline']
+
+  api:
+    image: node:22
+    working_dir: /workspace
+    env_file:
+      - /run/base44/app.env
+    environment:
+      - NODE_ENV=development
+      - PORT=8000
+      - DATA_DIR=/data
+      - CHOKIDAR_USEPOLLING=true
+      - BASE44_PREVIEW_MODE
+    volumes:
+      - ${BASE44_PROJECT_ROOT}:/workspace
+      - node_modules:/workspace/node_modules
+      - app_data:/data
+    command: ['sh', '-ec', 'exec npx tsx watch server/index.ts']
+    ports:
+      - '8000:8000'
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'node -e "fetch(\"http://127.0.0.1:8000/api/health\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    restart: on-failure
+
+  web:
+    image: node:22
+    working_dir: /workspace
+    environment:
+      - NODE_ENV=development
+      - API_PROXY_TARGET=http://api:8000
+      - CHOKIDAR_USEPOLLING=true
+      - BASE44_PREVIEW_MODE
+      - BASE44_SANDBOX_HOST_DOMAIN
+      - BASE44_PUBLIC_HOST_SUFFIX
+      - __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS
+    volumes:
+      - ${BASE44_PROJECT_ROOT}:/workspace
+      - node_modules:/workspace/node_modules
+    command: ['sh', '-ec', 'exec npx vite --host 0.0.0.0 --port 3000']
+    ports:
+      - '3000:3000'
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'node -e "fetch(\"http://127.0.0.1:3000/\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 25s
+    restart: on-failure
+
+volumes:
+  node_modules:
+  app_data:
